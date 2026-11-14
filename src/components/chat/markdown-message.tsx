@@ -3,6 +3,8 @@
 import * as React from "react";
 import { Check, Copy } from "lucide-react";
 
+import { HighlightedCode } from "@/components/code/highlighted-code";
+
 interface MarkdownMessageProps {
   content: string;
 }
@@ -78,7 +80,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
         </button>
       </div>
       <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed text-cb-text-primary">
-        <code>{code}</code>
+        <HighlightedCode code={code} language={language} />
       </pre>
     </div>
   );

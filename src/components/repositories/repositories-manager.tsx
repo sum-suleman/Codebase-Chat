@@ -11,6 +11,7 @@ import {
   FolderGit2,
   GitBranch,
   Layers,
+  MessageSquare,
   Loader2,
   Lock,
   Plus,
@@ -520,15 +521,21 @@ export function RepositoriesManager({
                   >
                     <div className="min-w-0 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/repositories/${encodeURIComponent(repo.id)}`}
+                          className="inline-flex items-center gap-1.5 font-mono text-sm font-medium text-cb-text-primary hover:text-cb-primary"
+                        >
+                          <span className="truncate">{repo.fullName}</span>
+                        </Link>
                         <a
                           href={repo.canonicalUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 font-mono text-sm font-medium text-cb-text-primary hover:text-cb-primary"
+                          title="Open on provider"
+                          className="inline-flex items-center text-cb-text-secondary hover:text-cb-text-primary"
                         >
-                          <span className="truncate">{repo.fullName}</span>
                           <ExternalLink
-                            className="h-3.5 w-3.5 shrink-0 text-cb-text-secondary"
+                            className="h-3.5 w-3.5 shrink-0"
                             aria-hidden="true"
                           />
                         </a>
@@ -582,6 +589,31 @@ export function RepositoriesManager({
                     </div>
 
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {job?.status === "indexed" && (
+                        <>
+                          <Link
+                            href={`/repositories/${encodeURIComponent(repo.id)}`}
+                            className="inline-flex h-8 items-center justify-center rounded-md border border-cb-border bg-transparent px-3 text-xs font-medium text-cb-text-primary transition-colors hover:bg-cb-elevated"
+                          >
+                            <FileCode2
+                              className="mr-1.5 h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            Browse Files
+                          </Link>
+                          <Link
+                            href={`/chat?repo=${encodeURIComponent(repo.id)}`}
+                            className="inline-flex h-8 items-center justify-center rounded-md bg-cb-primary px-3 text-xs font-medium text-white transition-colors hover:bg-cb-primary-hover"
+                          >
+                            <MessageSquare
+                              className="mr-1.5 h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            Ask AI
+                          </Link>
+                        </>
+                      )}
+
                       <Button
                         type="button"
                         variant="outline"
