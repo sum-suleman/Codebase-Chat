@@ -17,6 +17,7 @@ import {
   User,
 } from "lucide-react";
 
+import { MarkdownMessage } from "@/components/chat/markdown-message";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -50,6 +51,16 @@ const SUGGESTED_PROMPTS = [
   "Trace the main API routes and database interactions in this codebase.",
   "What environment variables and external services does this project require?",
 ];
+
+function getExternalSourceLabel(url: string): string {
+  if (url.startsWith("https://gitlab.com/")) {
+    return "GitLab";
+  }
+  if (url.startsWith("https://github.com/")) {
+    return "GitHub";
+  }
+  return "Source";
+}
 
 function CitationCard({ citation }: { citation: CodeCitation }) {
   const [expanded, setExpanded] = React.useState(false);
@@ -88,7 +99,7 @@ function CitationCard({ citation }: { citation: CodeCitation }) {
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-[11px] font-medium text-cb-primary hover:underline"
             >
-              GitHub
+              {getExternalSourceLabel(citation.githubUrl)}
               <ExternalLink className="h-3 w-3" />
             </a>
           )}
@@ -423,8 +434,8 @@ export function ChatWorkspace({
             No repositories connected yet
           </h2>
           <p className="mt-1 max-w-md text-sm text-cb-text-secondary">
-            Import a GitHub repository and index its source files to start asking
-            grounded questions with exact line citations.
+            Import a GitHub or GitLab repository and index its source files to
+            start asking grounded questions with exact line citations.
           </p>
           <Link
             href="/repositories"
@@ -619,9 +630,13 @@ export function ChatWorkspace({
                     )}
                   >
                     {message.content ? (
-                      <div className="whitespace-pre-wrap break-words">
-                        {message.content}
-                      </div>
+                      isUser ? (
+                        <div className="whitespace-pre-wrap break-words">
+                          {message.content}
+                        </div>
+                      ) : (
+                        <MarkdownMessage content={message.content} />
+                      )
                     ) : (
                       <div className="flex items-center gap-2 text-xs text-cb-text-secondary">
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />

@@ -24,6 +24,7 @@ const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const POSITIVE_INTEGER_STRING_PATTERN = /^[1-9][0-9]*$/;
 const CHUNK_INSERT_BATCH_SIZE = 100;
+export const STALE_INDEX_JOB_MS = 10 * 60 * 1000; // 10 minutes
 
 export type RepositoryIndexStatus =
   | "queued"
@@ -102,6 +103,13 @@ interface ConnectionLookupRow {
   status: unknown;
 }
 
+interface ExistingFileRow {
+  id: unknown;
+  file_path: unknown;
+  blob_sha?: unknown;
+  chunk_count?: unknown;
+}
+
 interface UpsertedFileRow {
   id: unknown;
   file_path: unknown;
@@ -147,6 +155,23 @@ function parseIndexJobRow(row: IndexJobDbRow): RepositoryIndexJobRecord | null {
     completedAt: row.completed_at,
     createdAt: row.created_at,
   };
+}
+
+export function isIndexJobStale(
+  job: RepositoryIndexJobRecord,
+  nowMs = Date.now()
+): boolean {
+  if (job.status !== "queued" && job.status !== "indexing") {
+    return false;
+  }
+
+  const referenceIso = job.startedAt ?? job.createdAt;
+  const referenceMs = Date.parse(referenceIso);
+  if (!Number.isFinite(referenceMs)) {
+    return false;
+  }
+
+  return nowMs - referenceMs > STALE_INDEX_JOB_MS;
 }
 
 function sanitizeIndexError(error: unknown): string {
@@ -232,7 +257,19 @@ export async function enqueueRepositoryIndexJob(
   if (Array.isArray(activeJobs) && activeJobs.length > 0) {
     const existing = parseIndexJobRow(activeJobs[0] as IndexJobDbRow);
     if (existing) {
-      return { job: existing, alreadyActive: true };
+      if (isIndexJobStale(existing)) {
+        await adminClient
+          .from("repository_index_jobs")
+          .update({
+            status: "failed",
+            error_message: "Previous indexing job timed out before completion.",
+            completed_at: new Date().toISOString(),
+          })
+          .eq("id", existing.id)
+          .in("status", ["queued", "indexing"]);
+      } else {
+        return { job: existing, alreadyActive: true };
+      }
     }
   }
 
@@ -436,7 +473,7 @@ export async function runRepositoryIndexJob(
       lineCount: number;
     }> = [];
 
-    const allChunks: CodeChunk[] = [];
+    let totalChunkCount = 0;
     for (const file of snapshot.files) {
       const chunks = chunkSourceFile({
         filePath: file.path,
@@ -450,7 +487,7 @@ export async function runRepositoryIndexJob(
         lineCount,
       });
 
-      allChunks.push(...chunks);
+      totalChunkCount += chunks.length;
     }
 
     await adminClient
@@ -459,49 +496,118 @@ export async function runRepositoryIndexJob(
         branch: snapshot.branch,
         commit_sha: snapshot.commitSha,
         files_total: snapshot.files.length,
-        chunks_total: allChunks.length,
+        chunks_total: totalChunkCount,
       })
       .eq("id", jobId);
 
+    const { data: existingFiles } = await adminClient
+      .from("repository_files")
+      .select("id, file_path, blob_sha, chunk_count")
+      .eq("repository_id", initialJob.repositoryId)
+      .eq("owner_id", initialJob.ownerId);
+
+    const existingFileByPath = new Map<
+      string,
+      { id: string; blobSha: string | null; chunkCount: number | null }
+    >();
+
+    if (Array.isArray(existingFiles)) {
+      for (const row of existingFiles as ExistingFileRow[]) {
+        if (typeof row.id === "string" && typeof row.file_path === "string") {
+          existingFileByPath.set(row.file_path, {
+            id: row.id,
+            blobSha: typeof row.blob_sha === "string" ? row.blob_sha : null,
+            chunkCount:
+              typeof row.chunk_count === "number" ? row.chunk_count : null,
+          });
+        }
+      }
+    }
+
+    const existingChunkCountByFileId = new Map<string, number>();
+    if (existingFileByPath.size > 0) {
+      const { data: existingChunkRows } = await adminClient
+        .from("repository_chunks")
+        .select("file_id")
+        .eq("repository_id", initialJob.repositoryId)
+        .eq("owner_id", initialJob.ownerId);
+
+      if (Array.isArray(existingChunkRows)) {
+        for (const row of existingChunkRows as Array<{ file_id?: unknown }>) {
+          if (typeof row.file_id === "string") {
+            existingChunkCountByFileId.set(
+              row.file_id,
+              (existingChunkCountByFileId.get(row.file_id) ?? 0) + 1
+            );
+          }
+        }
+      }
+    }
+
+    const activePaths = new Set(snapshot.files.map((f) => f.path));
+    const staleFileIds: string[] = [];
+    for (const [filePath, existing] of existingFileByPath.entries()) {
+      if (!activePaths.has(filePath)) {
+        staleFileIds.push(existing.id);
+      }
+    }
+
+    const unchangedGroups: Array<{
+      group: (typeof fileChunkGroups)[number];
+      existingId: string;
+    }> = [];
+    const changedGroups: Array<(typeof fileChunkGroups)[number]> = [];
+    const changedExistingFileIds: string[] = [];
+
+    for (const group of fileChunkGroups) {
+      const existing = existingFileByPath.get(group.file.path);
+      const persistedChunkCount = existing
+        ? (existingChunkCountByFileId.get(existing.id) ?? 0)
+        : 0;
+      const isUnchanged =
+        existing !== undefined &&
+        existing.blobSha !== null &&
+        existing.blobSha === group.file.sha &&
+        existing.chunkCount === group.chunks.length &&
+        persistedChunkCount === group.chunks.length;
+
+      if (isUnchanged) {
+        unchangedGroups.push({ group, existingId: existing.id });
+      } else {
+        changedGroups.push(group);
+        if (existing) {
+          changedExistingFileIds.push(existing.id);
+        }
+      }
+    }
+
+    const chunksToEmbed: CodeChunk[] = [];
+    for (const group of changedGroups) {
+      chunksToEmbed.push(...group.chunks);
+    }
+
     const embeddings =
-      allChunks.length > 0
-        ? await generateEmbeddingsFn(allChunks.map((c) => c.content))
+      chunksToEmbed.length > 0
+        ? await generateEmbeddingsFn(chunksToEmbed.map((c) => c.content))
         : [];
 
-    if (embeddings.length !== allChunks.length) {
+    if (embeddings.length !== chunksToEmbed.length) {
       throw new Error(
         "Embedding count did not match generated repository chunk count."
       );
     }
 
-    const { error: deleteChunksError } = await adminClient
-      .from("repository_chunks")
-      .delete()
-      .eq("repository_id", initialJob.repositoryId)
-      .eq("owner_id", initialJob.ownerId);
+    const fileIdsToClearChunks = [...staleFileIds, ...changedExistingFileIds];
+    if (fileIdsToClearChunks.length > 0) {
+      const { error: deleteChunksError } = await adminClient
+        .from("repository_chunks")
+        .delete()
+        .eq("repository_id", initialJob.repositoryId)
+        .eq("owner_id", initialJob.ownerId)
+        .in("file_id", fileIdsToClearChunks);
 
-    if (deleteChunksError) {
-      throw new Error("Unable to clear previous repository search chunks.");
-    }
-
-    const { data: existingFiles } = await adminClient
-      .from("repository_files")
-      .select("id, file_path")
-      .eq("repository_id", initialJob.repositoryId)
-      .eq("owner_id", initialJob.ownerId);
-
-    const activePaths = new Set(snapshot.files.map((f) => f.path));
-    const staleFileIds: string[] = [];
-
-    if (Array.isArray(existingFiles)) {
-      for (const row of existingFiles as UpsertedFileRow[]) {
-        if (
-          typeof row.id === "string" &&
-          typeof row.file_path === "string" &&
-          !activePaths.has(row.file_path)
-        ) {
-          staleFileIds.push(row.id);
-        }
+      if (deleteChunksError) {
+        throw new Error("Unable to clear previous repository search chunks.");
       }
     }
 
@@ -519,9 +625,12 @@ export async function runRepositoryIndexJob(
     }
 
     const fileIdByPath = new Map<string, string>();
+    for (const item of unchangedGroups) {
+      fileIdByPath.set(item.group.file.path, item.existingId);
+    }
 
-    if (fileChunkGroups.length > 0) {
-      const fileRowsPayload = fileChunkGroups.map((group) => ({
+    if (changedGroups.length > 0) {
+      const fileRowsPayload = changedGroups.map((group) => ({
         repository_id: initialJob.repositoryId,
         owner_id: initialJob.ownerId,
         file_path: group.file.path,
@@ -556,8 +665,8 @@ export async function runRepositoryIndexJob(
       }
     }
 
-    if (allChunks.length > 0) {
-      const chunkRowsPayload = allChunks.map((chunk, idx) => {
+    if (chunksToEmbed.length > 0) {
+      const chunkRowsPayload = chunksToEmbed.map((chunk, idx) => {
         const fileId = fileIdByPath.get(chunk.filePath);
         if (!fileId) {
           throw new Error(
@@ -608,7 +717,7 @@ export async function runRepositoryIndexJob(
         commit_sha: snapshot.commitSha,
         files_total: snapshot.files.length,
         files_indexed: snapshot.files.length,
-        chunks_total: allChunks.length,
+        chunks_total: totalChunkCount,
         error_message: null,
         completed_at: completedAt,
       })

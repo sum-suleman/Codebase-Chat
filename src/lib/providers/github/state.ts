@@ -131,6 +131,7 @@ export function verifyGitHubInstallationState(
 
   if (
     suppliedSignatureBuffer.length !== expectedSignatureBuffer.length ||
+    suppliedSignatureBuffer.toString("base64url") !== suppliedSignature ||
     !timingSafeEqual(
       suppliedSignatureBuffer,
       expectedSignatureBuffer

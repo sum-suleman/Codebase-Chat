@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { FolderGit2, FileCode2, Clock, AlertCircle } from "lucide-react";
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -6,6 +7,7 @@ import { Separator } from "@/components/ui/separator";
 import { cn } from "@/lib/utils";
 
 export interface RepositoryCardProps {
+  repositoryId?: string;
   name: string;
   provider: "GitHub" | "GitLab";
   language: string;
@@ -13,10 +15,13 @@ export interface RepositoryCardProps {
   status: "indexed" | "indexing" | "failed" | "queued" | "pending";
   lastUpdated: string;
   statusMessage?: string;
+  repositoryHref?: string;
+  chatHref?: string;
   className?: string;
 }
 
 export function RepositoryCard({
+  repositoryId,
   name,
   provider,
   language,
@@ -24,35 +29,54 @@ export function RepositoryCard({
   status,
   lastUpdated,
   statusMessage,
+  repositoryHref,
+  chatHref,
   className,
 }: RepositoryCardProps) {
   const isIndexed = status === "indexed";
   const isFailed = status === "failed";
 
+  const resolvedRepositoryHref = repositoryHref ?? "/repositories";
+  const resolvedChatHref =
+    chatHref ??
+    (repositoryId ? `/chat?repo=${encodeURIComponent(repositoryId)}` : "/chat");
+
   const getBadgeVariant = () => {
     switch (status) {
-      case "indexed": return "success";
-      case "failed": return "danger";
-      case "indexing": return "warning";
-      case "queued": return "default";
-      case "pending": return "default";
-      default: return "default";
+      case "indexed":
+        return "success";
+      case "failed":
+        return "danger";
+      case "indexing":
+        return "warning";
+      case "queued":
+        return "default";
+      case "pending":
+        return "default";
+      default:
+        return "default";
     }
   };
 
   const getStatusLabel = () => {
     switch (status) {
-      case "indexed": return "Indexed";
-      case "failed": return "Failed";
-      case "indexing": return "Indexing";
-      case "queued": return "Queued";
-      case "pending": return "Pending";
-      default: return "Pending";
+      case "indexed":
+        return "Indexed";
+      case "failed":
+        return "Failed";
+      case "indexing":
+        return "Indexing";
+      case "queued":
+        return "Queued";
+      case "pending":
+        return "Pending";
+      default:
+        return "Pending";
     }
   };
 
   return (
-    <Card 
+    <Card
       className={cn(
         "group flex flex-col transition-all duration-200 hover:border-cb-primary hover:shadow-[0_0_15px_rgba(59,130,246,0.1)]",
         className
@@ -76,7 +100,7 @@ export function RepositoryCard({
           </Badge>
         </div>
       </CardHeader>
-      
+
       <CardContent className="flex-1 pb-4">
         <div className="flex flex-col gap-2">
           <div className="flex items-center text-sm text-cb-text-primary">
@@ -94,32 +118,44 @@ export function RepositoryCard({
               </div>
             )}
           </div>
-          
+
           <div className="flex items-center text-xs text-cb-text-secondary min-w-0">
             <Clock className="mr-2 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="truncate">
-              {status === "indexing" && statusMessage 
-                ? statusMessage 
+              {status === "indexing" && statusMessage
+                ? statusMessage
                 : `Last updated ${lastUpdated}`}
             </span>
           </div>
         </div>
       </CardContent>
-      
+
       <Separator />
-      
+
       <CardFooter className="flex items-center justify-between gap-3 pt-4">
-        <Button variant="outline" size="sm" className="w-full">
-          Open Repository
-        </Button>
-        <Button 
-          variant="primary" 
-          size="sm" 
-          className="w-full"
-          disabled={!isIndexed}
+        <Link
+          href={resolvedRepositoryHref}
+          className="inline-flex h-8 w-full items-center justify-center rounded-md border border-cb-border bg-transparent px-3 text-xs font-medium text-cb-text-primary transition-colors hover:bg-cb-elevated"
         >
-          Ask AI
-        </Button>
+          Open Repository
+        </Link>
+        {isIndexed ? (
+          <Link
+            href={resolvedChatHref}
+            className="inline-flex h-8 w-full items-center justify-center rounded-md bg-cb-primary px-3 text-xs font-medium text-white transition-colors hover:bg-cb-primary-hover"
+          >
+            Ask AI
+          </Link>
+        ) : (
+          <Button
+            variant="primary"
+            size="sm"
+            className="w-full"
+            disabled
+          >
+            Ask AI
+          </Button>
+        )}
       </CardFooter>
     </Card>
   );

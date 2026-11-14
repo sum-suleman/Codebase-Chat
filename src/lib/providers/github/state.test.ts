@@ -196,14 +196,14 @@ describe("GitHub installation state management", () => {
     const created = createGitHubInstallationState(TEST_USER_ID, FIXED_NOW);
     const [encodedPayload, signature] = created.cookieValue.split(".");
 
-    const flippedLastChar =
-      signature.endsWith("A")
-        ? `${signature.slice(0, -1)}B`
-        : `${signature.slice(0, -1)}A`;
+    const flippedFirstChar =
+      signature.startsWith("A")
+        ? `B${signature.slice(1)}`
+        : `A${signature.slice(1)}`;
 
     assert.equal(
       verifyGitHubInstallationState(
-        `${encodedPayload}.${flippedLastChar}`,
+        `${encodedPayload}.${flippedFirstChar}`,
         created.state,
         TEST_USER_ID,
         FIXED_NOW + 1000

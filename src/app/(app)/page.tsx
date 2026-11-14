@@ -286,6 +286,7 @@ export default async function DashboardPage() {
               return (
                 <RepositoryCard
                   key={repo.id}
+                  repositoryId={repo.id}
                   name={repo.fullName}
                   provider={formatProviderLabel(repo.provider)}
                   language={formatRepositorySublabel(repo)}

@@ -132,6 +132,11 @@ function extractKeywordTokens(question: string): string[] {
   return unique;
 }
 
+function sanitizeFallbackToken(raw: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9_./-]/g, "");
+  return cleaned.replace(/[%_\\]/g, "\\$&");
+}
+
 export async function retrieveCodebaseContext(
   params: {
     userClient: SupabaseClient;
@@ -244,14 +249,18 @@ export async function retrieveCodebaseContext(
         break;
       }
 
-      const escaped = token.replace(/[%_\\]/g, "\\$&");
+      const escaped = sanitizeFallbackToken(token);
+      if (escaped.length < 2) {
+        continue;
+      }
+
       const { data: fallbackRows } = await params.userClient
         .from("repository_chunks")
         .select(
           "id, repository_id, file_id, file_path, language, chunk_index, start_line, end_line, content"
         )
         .eq("repository_id", repositoryId)
-        .or(`file_path.ilike.%${escaped}%,content.ilike.%${escaped}%`)
+        .or(`file_path.ilike."%${escaped}%",content.ilike."%${escaped}%"`)
         .limit(4);
 
       if (Array.isArray(fallbackRows)) {

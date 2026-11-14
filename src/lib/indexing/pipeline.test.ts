@@ -13,10 +13,12 @@ const TEST_OWNER_ID = "550e8400-e29b-41d4-a716-446655440000";
 const TEST_REPO_ID = "770e8400-e29b-41d4-a716-446655440000";
 const TEST_CONN_ID = "660e8400-e29b-41d4-a716-446655440000";
 const TEST_JOB_ID = "880e8400-e29b-41d4-a716-446655440000";
+const TEST_NEW_JOB_ID = "880e8400-e29b-41d4-a716-446655440001";
 const TEST_FILE_ID = "990e8400-e29b-41d4-a716-446655440000";
 
 describe("indexing/pipeline", () => {
-  it("returns an existing active job idempotently when already queued or indexing", async () => {
+  it("returns an existing active job idempotently when recently queued or indexing", async () => {
+    const nowIso = new Date().toISOString();
     const activeJobRow = {
       id: TEST_JOB_ID,
       repository_id: TEST_REPO_ID,
@@ -28,9 +30,9 @@ describe("indexing/pipeline", () => {
       files_indexed: 0,
       chunks_total: 10,
       error_message: null,
-      started_at: "2026-11-13T16:00:00Z",
+      started_at: nowIso,
       completed_at: null,
-      created_at: "2026-11-13T15:59:55Z",
+      created_at: nowIso,
     };
 
     const mockAdmin = {
@@ -98,6 +100,136 @@ describe("indexing/pipeline", () => {
     assert.equal(result.alreadyActive, true);
     assert.equal(result.job.id, TEST_JOB_ID);
     assert.equal(result.job.status, "indexing");
+  });
+
+  it("marks stale active jobs as failed and queues a fresh job", async () => {
+    const staleIso = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const freshIso = new Date().toISOString();
+    const staleUpdates: Array<Record<string, unknown>> = [];
+
+    const staleJobRow = {
+      id: TEST_JOB_ID,
+      repository_id: TEST_REPO_ID,
+      owner_id: TEST_OWNER_ID,
+      status: "indexing",
+      branch: "main",
+      commit_sha: null,
+      files_total: 4,
+      files_indexed: 0,
+      chunks_total: 10,
+      error_message: null,
+      started_at: staleIso,
+      completed_at: null,
+      created_at: staleIso,
+    };
+
+    const mockAdmin = {
+      from(table: string) {
+        if (table === "repositories") {
+          return {
+            select() {
+              return {
+                eq() {
+                  return {
+                    eq() {
+                      return {
+                        async single() {
+                          return {
+                            data: {
+                              id: TEST_REPO_ID,
+                              default_branch: "main",
+                              disconnected_at: null,
+                            },
+                            error: null,
+                          };
+                        },
+                      };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        }
+
+        if (table === "repository_index_jobs") {
+          return {
+            select() {
+              return {
+                eq() {
+                  return {
+                    in() {
+                      return {
+                        order() {
+                          return {
+                            async limit() {
+                              return { data: [staleJobRow], error: null };
+                            },
+                          };
+                        },
+                      };
+                    },
+                  };
+                },
+              };
+            },
+            update(values: Record<string, unknown>) {
+              staleUpdates.push(values);
+              return {
+                eq() {
+                  return {
+                    async in() {
+                      return { error: null };
+                    },
+                  };
+                },
+              };
+            },
+            insert(values: Record<string, unknown>) {
+              return {
+                select() {
+                  return {
+                    async single() {
+                      return {
+                        data: {
+                          id: TEST_NEW_JOB_ID,
+                          repository_id: values.repository_id,
+                          owner_id: values.owner_id,
+                          status: "queued",
+                          branch: values.branch,
+                          commit_sha: null,
+                          files_total: 0,
+                          files_indexed: 0,
+                          chunks_total: 0,
+                          error_message: null,
+                          started_at: null,
+                          completed_at: null,
+                          created_at: freshIso,
+                        },
+                        error: null,
+                      };
+                    },
+                  };
+                },
+              };
+            },
+          };
+        }
+
+        throw new Error(`Unexpected table: ${table}`);
+      },
+    } as unknown as SupabaseClient;
+
+    const result = await enqueueRepositoryIndexJob(
+      { ownerId: TEST_OWNER_ID, repositoryId: TEST_REPO_ID },
+      mockAdmin
+    );
+
+    assert.equal(result.alreadyActive, false);
+    assert.equal(result.job.id, TEST_NEW_JOB_ID);
+    assert.equal(result.job.status, "queued");
+    assert.equal(staleUpdates.length, 1);
+    assert.equal(staleUpdates[0].status, "failed");
   });
 
   it("executes a queued job end-to-end and persists files, chunks, and indexed status", async () => {
