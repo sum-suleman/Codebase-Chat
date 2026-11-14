@@ -5,6 +5,10 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { scheduleRepositoryIndexJob } from "@/lib/indexing/pipeline";
 import { createGitHubInstallationToken } from "@/lib/providers/github/installation";
 import { listGitHubInstallationRepositories } from "@/lib/providers/github/repositories";
+import {
+  getValidGitLabAccessToken,
+  listGitLabAuthorizedProjects,
+} from "@/lib/providers/gitlab/client";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const UUID_PATTERN =
@@ -46,6 +50,7 @@ interface RepositoryDbRow {
 interface ConnectionLookupRow {
   id: unknown;
   provider: unknown;
+  account_login?: unknown;
   installation_id: unknown;
   status: unknown;
 }
@@ -226,6 +231,133 @@ export async function importGitHubRepository(
   const parsed = parseRepositoryRow(upsertedData as RepositoryDbRow);
   if (!parsed) {
     throw new Error("Imported repository returned unexpected metadata.");
+  }
+
+  try {
+    await scheduleRepositoryIndexJob(
+      { ownerId, repositoryId: parsed.id },
+      adminClient
+    );
+  } catch {
+    // Non-fatal: user can also trigger indexing manually from /repositories
+  }
+
+  return parsed;
+}
+
+export async function importGitLabRepository(
+  params: {
+    ownerId: string;
+    connectionId: string;
+    providerRepoId: string;
+  },
+  userClient: SupabaseClient,
+  adminClient: SupabaseClient = createAdminClient()
+): Promise<UserRepositoryRecord> {
+  const { ownerId, connectionId, providerRepoId } = params;
+
+  if (!UUID_PATTERN.test(ownerId)) {
+    throw new Error("A valid authenticated user ID is required.");
+  }
+
+  if (!UUID_PATTERN.test(connectionId)) {
+    throw new Error("A valid GitLab connection ID is required.");
+  }
+
+  if (!POSITIVE_INTEGER_STRING_PATTERN.test(providerRepoId)) {
+    throw new Error("A valid GitLab project ID is required.");
+  }
+
+  const { data: connectionData, error: connectionError } = await userClient
+    .from("provider_connections")
+    .select("id, provider, account_login, status")
+    .eq("id", connectionId)
+    .eq("provider", "gitlab")
+    .single();
+
+  if (connectionError || !connectionData) {
+    throw new Error("The selected GitLab connection could not be found.");
+  }
+
+  const connection = connectionData as ConnectionLookupRow;
+  if (connection.status !== "active") {
+    throw new Error(
+      "The selected GitLab connection is not active. Please reconnect GitLab in Settings."
+    );
+  }
+
+  const accessToken = await getValidGitLabAccessToken(
+    { ownerId, connectionId },
+    adminClient
+  );
+  const authorizedProjects = await listGitLabAuthorizedProjects({
+    connectionId,
+    accountLogin:
+      typeof connection.account_login === "string"
+        ? connection.account_login
+        : "gitlab",
+    accessToken,
+  });
+
+  const targetProject = authorizedProjects.find(
+    (project) => project.providerRepoId === providerRepoId
+  );
+
+  if (!targetProject) {
+    throw new Error(
+      "That project is not accessible under your connected GitLab account."
+    );
+  }
+
+  const { data: upsertedData, error: upsertError } = await adminClient
+    .from("repositories")
+    .upsert(
+      {
+        owner_id: ownerId,
+        connection_id: connectionId,
+        provider: "gitlab",
+        provider_repo_id: targetProject.providerRepoId,
+        full_name: targetProject.fullName,
+        canonical_url: targetProject.canonicalUrl,
+        default_branch: targetProject.defaultBranch,
+        visibility: targetProject.visibility,
+        provider_archived: targetProject.providerArchived,
+        disconnected_at: null,
+      },
+      {
+        onConflict: "owner_id,provider,provider_repo_id",
+      }
+    )
+    .select(
+      "id, connection_id, provider, provider_repo_id, full_name, canonical_url, default_branch, visibility, provider_archived, created_at, updated_at"
+    )
+    .single();
+
+  if (upsertError || !upsertedData) {
+    const pgCode =
+      typeof (upsertError as { code?: unknown } | null)?.code === "string"
+        ? (upsertError as { code: string }).code
+        : undefined;
+    const pgMessage =
+      typeof (upsertError as { message?: unknown } | null)?.message === "string"
+        ? (upsertError as { message: string }).message
+        : "";
+
+    if (
+      pgCode === "23514" &&
+      pgMessage.includes("Repository limit reached")
+    ) {
+      throw new Error(
+        `Repository limit reached: you can connect up to ${MAX_ACTIVE_REPOSITORIES_PER_USER} active repositories at a time.`
+      );
+    }
+
+    throw new Error("Unable to import the selected GitLab project.");
+  }
+
+  const parsed = parseRepositoryRow(upsertedData as RepositoryDbRow);
+  if (!parsed) {
+    throw new Error("Imported GitLab project returned unexpected metadata.");
   }
 
   try {

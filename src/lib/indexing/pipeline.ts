@@ -16,6 +16,8 @@ import {
   fetchGitHubRepositorySnapshot,
   type GitHubRepositorySnapshot,
 } from "@/lib/providers/github/tree";
+import { getValidGitLabAccessToken } from "@/lib/providers/gitlab/client";
+import { fetchGitLabRepositorySnapshot } from "@/lib/providers/gitlab/tree";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 const UUID_PATTERN =
@@ -53,6 +55,15 @@ export interface IndexingPipelineDependencies {
   fetchRepositorySnapshot?: (params: {
     installationToken: string;
     fullName: string;
+    branch: string | null;
+  }) => Promise<GitHubRepositorySnapshot>;
+  getGitLabAccessToken?: (params: {
+    ownerId: string;
+    connectionId: string;
+  }) => Promise<string>;
+  fetchGitLabSnapshot?: (params: {
+    accessToken: string;
+    projectId: string;
     branch: string | null;
   }) => Promise<GitHubRepositorySnapshot>;
   generateEmbeddings?: (inputs: readonly string[]) => Promise<number[][]>;
@@ -145,10 +156,12 @@ function sanitizeIndexError(error: unknown): string {
   return "Repository indexing failed due to an unexpected error.";
 }
 
+export type RepositoryIndexJobMap = Map<string, RepositoryIndexJobRecord>;
+
 export async function listLatestRepositoryIndexJobs(
   userClient: SupabaseClient,
   repositoryIds: readonly string[]
-): Promise<Map<string, RepositoryIndexJobRecord>> {
+): Promise<RepositoryIndexJobMap> {
   const result = new Map<string, RepositoryIndexJobRecord>();
   const validIds = repositoryIds.filter((id) => UUID_PATTERN.test(id));
 
@@ -291,6 +304,12 @@ export async function runRepositoryIndexJob(
     deps.createInstallationToken ?? createGitHubInstallationToken;
   const fetchSnapshotFn =
     deps.fetchRepositorySnapshot ?? fetchGitHubRepositorySnapshot;
+  const getGitLabAccessTokenFn =
+    deps.getGitLabAccessToken ??
+    ((p: { ownerId: string; connectionId: string }) =>
+      getValidGitLabAccessToken(p, adminClient));
+  const fetchGitLabSnapshotFn =
+    deps.fetchGitLabSnapshot ?? fetchGitLabRepositorySnapshot;
   const generateEmbeddingsFn =
     deps.generateEmbeddings ?? generateTextEmbeddings;
 
@@ -343,7 +362,7 @@ export async function runRepositoryIndexJob(
     }
 
     if (
-      repo.provider !== "github" ||
+      (repo.provider !== "github" && repo.provider !== "gitlab") ||
       typeof repo.connection_id !== "string" ||
       typeof repo.provider_repo_id !== "string" ||
       !POSITIVE_INTEGER_STRING_PATTERN.test(repo.provider_repo_id) ||
@@ -352,49 +371,64 @@ export async function runRepositoryIndexJob(
       throw new Error("Repository provider metadata is invalid.");
     }
 
-    const { data: connData, error: connError } = await adminClient
-      .from("provider_connections")
-      .select("id, installation_id, status")
-      .eq("id", repo.connection_id)
-      .eq("owner_id", initialJob.ownerId)
-      .single();
-
-    if (connError || !connData) {
-      throw new Error("GitHub connection not found for repository.");
-    }
-
-    const connection = connData as ConnectionLookupRow;
-    const rawInstallationId =
-      typeof connection.installation_id === "number"
-        ? String(connection.installation_id)
-        : connection.installation_id;
-
-    if (
-      connection.status !== "active" ||
-      typeof rawInstallationId !== "string" ||
-      !POSITIVE_INTEGER_STRING_PATTERN.test(rawInstallationId)
-    ) {
-      throw new Error(
-        "GitHub connection is no longer active. Reconnect GitHub in Settings."
-      );
-    }
-
     const targetBranch =
       typeof repo.default_branch === "string" &&
       repo.default_branch.trim().length > 0
         ? repo.default_branch.trim()
         : initialJob.branch;
 
-    const { token: installationToken } = await createInstallationTokenFn(
-      Number(rawInstallationId),
-      [Number(repo.provider_repo_id)]
-    );
+    let snapshot: GitHubRepositorySnapshot;
 
-    const snapshot = await fetchSnapshotFn({
-      installationToken,
-      fullName: repo.full_name,
-      branch: targetBranch,
-    });
+    if (repo.provider === "github") {
+      const { data: connData, error: connError } = await adminClient
+        .from("provider_connections")
+        .select("id, installation_id, status")
+        .eq("id", repo.connection_id)
+        .eq("owner_id", initialJob.ownerId)
+        .single();
+
+      if (connError || !connData) {
+        throw new Error("GitHub connection not found for repository.");
+      }
+
+      const connection = connData as ConnectionLookupRow;
+      const rawInstallationId =
+        typeof connection.installation_id === "number"
+          ? String(connection.installation_id)
+          : connection.installation_id;
+
+      if (
+        connection.status !== "active" ||
+        typeof rawInstallationId !== "string" ||
+        !POSITIVE_INTEGER_STRING_PATTERN.test(rawInstallationId)
+      ) {
+        throw new Error(
+          "GitHub connection is no longer active. Reconnect GitHub in Settings."
+        );
+      }
+
+      const { token: installationToken } = await createInstallationTokenFn(
+        Number(rawInstallationId),
+        [Number(repo.provider_repo_id)]
+      );
+
+      snapshot = await fetchSnapshotFn({
+        installationToken,
+        fullName: repo.full_name,
+        branch: targetBranch,
+      });
+    } else {
+      const accessToken = await getGitLabAccessTokenFn({
+        ownerId: initialJob.ownerId,
+        connectionId: repo.connection_id,
+      });
+
+      snapshot = await fetchGitLabSnapshotFn({
+        accessToken,
+        projectId: repo.provider_repo_id,
+        branch: targetBranch,
+      });
+    }
 
     const fileChunkGroups: Array<{
       file: (typeof snapshot.files)[number];
@@ -440,7 +474,6 @@ export async function runRepositoryIndexJob(
       );
     }
 
-    // Clear existing chunks before replacing file rows
     const { error: deleteChunksError } = await adminClient
       .from("repository_chunks")
       .delete()
@@ -451,7 +484,6 @@ export async function runRepositoryIndexJob(
       throw new Error("Unable to clear previous repository search chunks.");
     }
 
-    // Remove stale files no longer present in the snapshot
     const { data: existingFiles } = await adminClient
       .from("repository_files")
       .select("id, file_path")

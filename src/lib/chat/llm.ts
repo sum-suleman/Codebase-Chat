@@ -114,7 +114,7 @@ function resolveChatProvider(
     );
   }
 
-  if (explicitProvider === "openai" || options.apiKey) {
+  if (explicitProvider === "openai" || (!explicitProvider && options.apiKey)) {
     const key = (options.apiKey ?? openaiKey).trim();
     if (!key) {
       throw new Error("OPENAI_API_KEY is not configured for AI codebase chat.");
@@ -128,10 +128,11 @@ function resolveChatProvider(
   }
 
   if (explicitProvider === "gemini") {
-    if (!geminiKey) {
+    const resolvedGeminiKey = (options.apiKey ?? geminiKey).trim();
+    if (!resolvedGeminiKey) {
       throw new Error("GEMINI_API_KEY is not configured for AI codebase chat.");
     }
-    return { provider: "gemini", apiKey: geminiKey };
+    return { provider: "gemini", apiKey: resolvedGeminiKey };
   }
 
   if (groqKey) {

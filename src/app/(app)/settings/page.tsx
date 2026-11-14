@@ -5,13 +5,19 @@ import {
   type GitHubConnectionSummary,
 } from "@/lib/providers/github/connections";
 import {
+  listUserGitLabConnections,
+  type GitLabConnectionSummary,
+} from "@/lib/providers/gitlab/client";
+import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { Separator } from "@/components/ui/separator";
 import { GitHubConnections } from "@/components/settings/github-connections";
+import { GitLabConnections } from "@/components/settings/gitlab-connections";
 import { ProfileForm } from "@/components/settings/profile-form";
 import { SecurityForm } from "@/components/settings/security-form";
 
@@ -19,6 +25,8 @@ interface SettingsPageProps {
   searchParams: Promise<{
     github?: string | string[];
     github_error?: string | string[];
+    gitlab?: string | string[];
+    gitlab_error?: string | string[];
   }>;
 }
 
@@ -38,18 +46,27 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
   }
 
   const resolvedSearchParams = await searchParams;
-  const statusParam = getSingleParam(resolvedSearchParams.github);
-  const errorParam = getSingleParam(resolvedSearchParams.github_error);
+  const githubStatus = getSingleParam(resolvedSearchParams.github);
+  const githubError = getSingleParam(resolvedSearchParams.github_error);
+  const gitlabStatus = getSingleParam(resolvedSearchParams.gitlab);
+  const gitlabError = getSingleParam(resolvedSearchParams.gitlab_error);
 
   const profile = await getCachedProfile(user.id);
 
   let githubConnections: GitHubConnectionSummary[] = [];
   let githubLoadFailed = false;
-
   try {
     githubConnections = await listUserGitHubConnections(supabase);
   } catch {
     githubLoadFailed = true;
+  }
+
+  let gitlabConnections: GitLabConnectionSummary[] = [];
+  let gitlabLoadFailed = false;
+  try {
+    gitlabConnections = await listUserGitLabConnections(supabase);
+  } catch {
+    gitlabLoadFailed = true;
   }
 
   const displayName =
@@ -67,7 +84,7 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
         </h1>
 
         <p className="text-sm text-cb-text-secondary">
-          Manage your connected GitHub accounts, profile, and account security.
+          Manage your connected GitHub and GitLab accounts, profile, and account security.
         </p>
       </div>
 
@@ -76,18 +93,37 @@ export default async function SettingsPage({ searchParams }: SettingsPageProps) 
           <CardTitle>Connected Accounts</CardTitle>
 
           <CardDescription>
-            Connect your GitHub personal account or organizations to import
-            repositories into Codebase Chat.
+            Connect your GitHub or GitLab.com accounts to import repositories
+            into Codebase Chat.
           </CardDescription>
         </CardHeader>
 
-        <CardContent>
-          <GitHubConnections
-            connections={githubConnections}
-            statusParam={statusParam}
-            errorParam={errorParam}
-            loadFailed={githubLoadFailed}
-          />
+        <CardContent className="space-y-6">
+          <div className="space-y-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-cb-text-secondary">
+              GitHub
+            </h3>
+            <GitHubConnections
+              connections={githubConnections}
+              statusParam={githubStatus}
+              errorParam={githubError}
+              loadFailed={githubLoadFailed}
+            />
+          </div>
+
+          <Separator />
+
+          <div className="space-y-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-cb-text-secondary">
+              GitLab.com
+            </h3>
+            <GitLabConnections
+              connections={gitlabConnections}
+              statusParam={gitlabStatus}
+              errorParam={gitlabError}
+              loadFailed={gitlabLoadFailed}
+            />
+          </div>
         </CardContent>
       </Card>
 

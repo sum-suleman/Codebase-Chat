@@ -58,19 +58,25 @@ function buildGitHubLineUrl(
   endLine: number
 ): string | null {
   const trimmedBase = canonicalUrl.trim().replace(/\/+$/, "");
-  if (!trimmedBase.startsWith("https://github.com/")) {
-    return null;
-  }
-
   const ref = encodeURIComponent(branch?.trim() || "HEAD");
   const encodedPath = filePath
     .split("/")
     .map((segment) => encodeURIComponent(segment))
     .join("/");
-  const anchor =
-    startLine === endLine ? `L${startLine}` : `L${startLine}-L${endLine}`;
 
-  return `${trimmedBase}/blob/${ref}/${encodedPath}#${anchor}`;
+  if (trimmedBase.startsWith("https://github.com/")) {
+    const anchor =
+      startLine === endLine ? `L${startLine}` : `L${startLine}-L${endLine}`;
+    return `${trimmedBase}/blob/${ref}/${encodedPath}#${anchor}`;
+  }
+
+  if (trimmedBase.startsWith("https://gitlab.com/")) {
+    const anchor =
+      startLine === endLine ? `L${startLine}` : `L${startLine}-${endLine}`;
+    return `${trimmedBase}/-/blob/${ref}/${encodedPath}#${anchor}`;
+  }
+
+  return null;
 }
 
 function buildSnippetPreview(content: string, maxLines = 14): string {

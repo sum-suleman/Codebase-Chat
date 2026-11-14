@@ -6,6 +6,7 @@ import {
   type RepositoryIndexJobRecord,
 } from "@/lib/indexing/pipeline";
 import { listUserGitHubConnections } from "@/lib/providers/github/connections";
+import { listUserGitLabConnections } from "@/lib/providers/gitlab/client";
 import {
   listUserActiveRepositories,
   MAX_ACTIVE_REPOSITORIES_PER_USER,
@@ -23,9 +24,10 @@ export default async function RepositoriesPage() {
     redirect("/login");
   }
 
-  const [repositories, connections] = await Promise.all([
+  const [repositories, githubConnections, gitlabConnections] = await Promise.all([
     listUserActiveRepositories(supabase).catch(() => []),
     listUserGitHubConnections(supabase).catch(() => []),
+    listUserGitLabConnections(supabase).catch(() => []),
   ]);
 
   const latestJobsMap =
@@ -41,9 +43,13 @@ export default async function RepositoriesPage() {
     initialIndexJobs[repoId] = job;
   }
 
-  const hasActiveGitHubConnection = connections.some(
+  const hasActiveGitHubConnection = githubConnections.some(
     (connection) =>
       connection.status === "active" && connection.installationId !== null
+  );
+
+  const hasActiveGitLabConnection = gitlabConnections.some(
+    (connection) => connection.status === "active"
   );
 
   return (
@@ -54,8 +60,8 @@ export default async function RepositoriesPage() {
         </h1>
 
         <p className="text-sm text-cb-text-secondary">
-          Connect up to {MAX_ACTIVE_REPOSITORIES_PER_USER} GitHub repositories
-          to index and explore with AI.
+          Connect up to {MAX_ACTIVE_REPOSITORIES_PER_USER} GitHub or GitLab
+          repositories to index and explore with AI.
         </p>
       </div>
 
@@ -63,6 +69,7 @@ export default async function RepositoriesPage() {
         initialRepositories={repositories}
         initialIndexJobs={initialIndexJobs}
         hasActiveGitHubConnection={hasActiveGitHubConnection}
+        hasActiveGitLabConnection={hasActiveGitLabConnection}
         maxRepositories={MAX_ACTIVE_REPOSITORIES_PER_USER}
       />
     </div>

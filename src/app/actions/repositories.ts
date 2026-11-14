@@ -2,9 +2,11 @@
 
 import { revalidatePath } from "next/cache";
 
+import { disconnectUserGitLabConnection } from "@/lib/providers/gitlab/client";
 import {
   disconnectUserRepository,
   importGitHubRepository,
+  importGitLabRepository,
   type UserRepositoryRecord,
 } from "@/lib/repositories/manage";
 import { createClient } from "@/lib/supabase/server";
@@ -68,6 +70,120 @@ export async function importGitHubRepositoryAction(
       error instanceof Error && error.message
         ? error.message
         : "Unable to connect the selected GitHub repository.";
+
+    return {
+      success: false,
+      message,
+    };
+  }
+}
+
+export async function importGitLabRepositoryAction(
+  connectionId: string,
+  providerRepoId: string
+): Promise<RepositoryActionResult> {
+  if (
+    typeof connectionId !== "string" ||
+    typeof providerRepoId !== "string" ||
+    !connectionId.trim() ||
+    !providerRepoId.trim()
+  ) {
+    return {
+      success: false,
+      message: "Please select a valid GitLab project to import.",
+    };
+  }
+
+  const supabase = await createClient();
+
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      success: false,
+      message: "Your session has expired. Please sign in again.",
+    };
+  }
+
+  try {
+    const repository = await importGitLabRepository(
+      {
+        ownerId: user.id,
+        connectionId: connectionId.trim(),
+        providerRepoId: providerRepoId.trim(),
+      },
+      supabase
+    );
+
+    revalidatePath("/");
+    revalidatePath("/repositories");
+
+    return {
+      success: true,
+      message: `Connected ${repository.fullName} from GitLab successfully.`,
+      repository,
+    };
+  } catch (error) {
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : "Unable to connect the selected GitLab project.";
+
+    return {
+      success: false,
+      message,
+    };
+  }
+}
+
+export async function disconnectGitLabConnectionAction(
+  connectionId: string
+): Promise<RepositoryActionResult> {
+  if (typeof connectionId !== "string" || !connectionId.trim()) {
+    return {
+      success: false,
+      message: "Please select a valid GitLab connection.",
+    };
+  }
+
+  const supabase = await createClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+
+  if (authError || !user) {
+    return {
+      success: false,
+      message: "Your session has expired. Please sign in again.",
+    };
+  }
+
+  try {
+    await disconnectUserGitLabConnection(
+      {
+        ownerId: user.id,
+        connectionId: connectionId.trim(),
+      },
+      supabase
+    );
+
+    revalidatePath("/");
+    revalidatePath("/repositories");
+    revalidatePath("/settings");
+
+    return {
+      success: true,
+      message: "GitLab account disconnected.",
+    };
+  } catch (error) {
+    const message =
+      error instanceof Error && error.message
+        ? error.message
+        : "Unable to disconnect GitLab account.";
 
     return {
       success: false,

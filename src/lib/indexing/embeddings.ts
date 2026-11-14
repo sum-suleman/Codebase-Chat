@@ -3,7 +3,7 @@ import "server-only";
 export const EMBEDDING_DIMENSIONS = 1536;
 export const DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small";
 export const DEFAULT_GEMINI_EMBEDDING_MODEL = "gemini-embedding-001";
-const DEFAULT_EMBEDDING_BATCH_SIZE = 64;
+const DEFAULT_EMBEDDING_BATCH_SIZE = 20;
 const OPENAI_EMBEDDINGS_URL = "https://api.openai.com/v1/embeddings";
 const GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 
@@ -28,6 +28,48 @@ export interface GenerateEmbeddingsOptions {
   model?: string;
   batchSize?: number;
   endpointUrl?: string;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchEmbeddingWithRetry(
+  url: string,
+  buildInit: () => RequestInit,
+  networkErrorMessage: string
+): Promise<Response> {
+  let response: Response | null = null;
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    try {
+      response = await fetch(url, buildInit());
+    } catch (err) {
+      console.error(
+        `[embeddings] Network attempt ${attempt + 1}/5 failed:`,
+        err instanceof Error ? err.message : err
+      );
+      if (attempt === 4) {
+        throw new Error(networkErrorMessage);
+      }
+      await sleep(Math.min(2_500 * Math.pow(2, attempt), 30_000));
+      continue;
+    }
+
+    if ((response.status !== 429 && response.status !== 503) || attempt === 4) {
+      return response;
+    }
+
+    const retryAfterSec = Number(response.headers.get("retry-after") || "0");
+    const backoffMs =
+      Number.isFinite(retryAfterSec) && retryAfterSec > 0
+        ? Math.min(retryAfterSec * 1000 + 500, 65_000)
+        : Math.min(4_000 * Math.pow(2, attempt), 65_000);
+
+    await sleep(backoffMs);
+  }
+
+  return response!;
 }
 
 function resolveEmbeddingProvider(options: GenerateEmbeddingsOptions): {
@@ -140,31 +182,31 @@ async function generateGeminiBatchEmbeddings(
     endpointUrlOverride ??
     `${GEMINI_API_BASE_URL}/models/${encodeURIComponent(model)}:batchEmbedContents`;
 
-  let response: Response;
-  try {
-    response = await fetch(endpointUrl, {
+  const body = JSON.stringify({
+    requests: batch.map((text) => ({
+      model: `models/${model}`,
+      content: {
+        parts: [{ text }],
+      },
+      outputDimensionality: EMBEDDING_DIMENSIONS,
+    })),
+  });
+
+  const response = await fetchEmbeddingWithRetry(
+    endpointUrl,
+    () => ({
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         "x-goog-api-key": apiKey,
+        Connection: "close",
       },
-      body: JSON.stringify({
-        requests: batch.map((text) => ({
-          model: `models/${model}`,
-          content: {
-            parts: [{ text }],
-          },
-          outputDimensionality: EMBEDDING_DIMENSIONS,
-        })),
-      }),
+      body,
       cache: "no-store",
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch {
-    throw new Error(
-      "Unable to contact the Gemini embedding provider while indexing repository chunks."
-    );
-  }
+      signal: AbortSignal.timeout(60_000),
+    }),
+    "Unable to contact the Gemini embedding provider while indexing repository chunks."
+  );
 
   if (!response.ok) {
     throw new Error(
@@ -197,27 +239,27 @@ async function generateOpenAIBatchEmbeddings(
   model: string,
   endpointUrl: string
 ): Promise<number[][]> {
-  let response: Response;
-  try {
-    response = await fetch(endpointUrl, {
+  const body = JSON.stringify({
+    model,
+    input: batch,
+    dimensions: EMBEDDING_DIMENSIONS,
+  });
+
+  const response = await fetchEmbeddingWithRetry(
+    endpointUrl,
+    () => ({
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
+        Connection: "close",
       },
-      body: JSON.stringify({
-        model,
-        input: batch,
-        dimensions: EMBEDDING_DIMENSIONS,
-      }),
+      body,
       cache: "no-store",
-      signal: AbortSignal.timeout(30_000),
-    });
-  } catch {
-    throw new Error(
-      "Unable to contact the embedding provider while indexing repository chunks."
-    );
-  }
+      signal: AbortSignal.timeout(60_000),
+    }),
+    "Unable to contact the embedding provider while indexing repository chunks."
+  );
 
   if (!response.ok) {
     throw new Error(
@@ -279,6 +321,10 @@ export async function generateTextEmbeddings(
   const allEmbeddings: number[][] = [];
 
   for (let offset = 0; offset < inputs.length; offset += batchSize) {
+    if (offset > 0 && provider === "gemini") {
+      await sleep(1_000);
+    }
+
     const batch = inputs.slice(offset, offset + batchSize).map((text) => {
       const normalized = text.trim();
       return normalized.length > 0 ? normalized : " ";

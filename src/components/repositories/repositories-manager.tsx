@@ -22,8 +22,10 @@ import {
 import {
   disconnectRepositoryAction,
   importGitHubRepositoryAction,
+  importGitLabRepositoryAction,
 } from "@/app/actions/repositories";
 import type { AvailableGitHubRepository } from "@/app/api/github/repositories/route";
+import type { AvailableGitLabRepository } from "@/app/api/gitlab/repositories/route";
 import type { RepositoryIndexJobRecord } from "@/lib/indexing/pipeline";
 import type { UserRepositoryRecord } from "@/lib/repositories/manage";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +44,7 @@ interface RepositoriesManagerProps {
   initialRepositories: UserRepositoryRecord[];
   initialIndexJobs: Record<string, RepositoryIndexJobRecord>;
   hasActiveGitHubConnection: boolean;
+  hasActiveGitLabConnection?: boolean;
   maxRepositories?: number;
 }
 
@@ -49,6 +52,12 @@ interface FetchGitHubReposResponse {
   repositories?: AvailableGitHubRepository[];
   activeCount?: number;
   maxRepositories?: number;
+  hasActiveConnection?: boolean;
+  error?: string;
+}
+
+interface FetchGitLabReposResponse {
+  repositories?: AvailableGitLabRepository[];
   hasActiveConnection?: boolean;
   error?: string;
 }
@@ -92,6 +101,7 @@ export function RepositoriesManager({
   initialRepositories,
   initialIndexJobs,
   hasActiveGitHubConnection,
+  hasActiveGitLabConnection = false,
   maxRepositories = 5,
 }: RepositoriesManagerProps) {
   const router = useRouter();
@@ -103,6 +113,16 @@ export function RepositoriesManager({
     React.useState<boolean>(hasActiveGitHubConnection);
   const [fetchError, setFetchError] = React.useState<string | null>(null);
   const [searchQuery, setSearchQuery] = React.useState<string>("");
+
+  const [availableGitLabRepos, setAvailableGitLabRepos] = React.useState<
+    AvailableGitLabRepository[]
+  >([]);
+  const [isLoadingGitLab, setIsLoadingGitLab] =
+    React.useState<boolean>(hasActiveGitLabConnection);
+  const [gitlabFetchError, setGitlabFetchError] = React.useState<string | null>(
+    null
+  );
+  const [gitlabSearchQuery, setGitlabSearchQuery] = React.useState<string>("");
 
   const [indexJobsByRepoId, setIndexJobsByRepoId] =
     React.useState<Record<string, RepositoryIndexJobRecord>>(initialIndexJobs);
@@ -130,10 +150,18 @@ export function RepositoriesManager({
   const activeCount = initialRepositories.length;
   const isAtQuotaLimit = activeCount >= maxRepositories;
 
-  const connectedProviderRepoIds = React.useMemo(() => {
+  const connectedGitHubRepoIds = React.useMemo(() => {
     return new Set(
       initialRepositories
         .filter((repo) => repo.provider === "github")
+        .map((repo) => repo.providerRepoId)
+    );
+  }, [initialRepositories]);
+
+  const connectedGitLabRepoIds = React.useMemo(() => {
+    return new Set(
+      initialRepositories
+        .filter((repo) => repo.provider === "gitlab")
         .map((repo) => repo.providerRepoId)
     );
   }, [initialRepositories]);
@@ -232,9 +260,52 @@ export function RepositoriesManager({
     }
   }, [hasActiveGitHubConnection]);
 
+  const loadAvailableGitLabRepositories = React.useCallback(async () => {
+    if (!hasActiveGitLabConnection) {
+      setIsLoadingGitLab(false);
+      setAvailableGitLabRepos([]);
+      return;
+    }
+
+    setIsLoadingGitLab(true);
+    setGitlabFetchError(null);
+
+    try {
+      const response = await fetch("/api/gitlab/repositories", {
+        method: "GET",
+        cache: "no-store",
+      });
+
+      const payload = (await response.json()) as FetchGitLabReposResponse;
+
+      if (!response.ok) {
+        setGitlabFetchError(
+          payload.error || "Unable to load projects from your GitLab account."
+        );
+        setAvailableGitLabRepos([]);
+        return;
+      }
+
+      setAvailableGitLabRepos(
+        Array.isArray(payload.repositories) ? payload.repositories : []
+      );
+    } catch {
+      setGitlabFetchError(
+        "Unable to contact the server while loading your GitLab projects."
+      );
+      setAvailableGitLabRepos([]);
+    } finally {
+      setIsLoadingGitLab(false);
+    }
+  }, [hasActiveGitLabConnection]);
+
   React.useEffect(() => {
     void loadAvailableRepositories();
   }, [loadAvailableRepositories]);
+
+  React.useEffect(() => {
+    void loadAvailableGitLabRepositories();
+  }, [loadAvailableGitLabRepositories]);
 
   const filteredAvailableRepos = React.useMemo(() => {
     const trimmed = searchQuery.trim().toLowerCase();
@@ -249,12 +320,48 @@ export function RepositoriesManager({
     );
   }, [availableRepos, searchQuery]);
 
-  async function handleImport(repo: AvailableGitHubRepository) {
+  const filteredGitLabRepos = React.useMemo(() => {
+    const trimmed = gitlabSearchQuery.trim().toLowerCase();
+    if (!trimmed) {
+      return availableGitLabRepos;
+    }
+
+    return availableGitLabRepos.filter(
+      (repo) =>
+        repo.fullName.toLowerCase().includes(trimmed) ||
+        repo.accountLogin.toLowerCase().includes(trimmed)
+    );
+  }, [availableGitLabRepos, gitlabSearchQuery]);
+
+  async function handleImportGitHub(repo: AvailableGitHubRepository) {
     setFeedback(null);
-    setImportingRepoId(repo.providerRepoId);
+    setImportingRepoId(`github:${repo.providerRepoId}`);
 
     try {
       const result = await importGitHubRepositoryAction(
+        repo.connectionId,
+        repo.providerRepoId
+      );
+
+      setFeedback({
+        type: result.success ? "success" : "error",
+        message: result.message,
+      });
+
+      if (result.success) {
+        router.refresh();
+      }
+    } finally {
+      setImportingRepoId(null);
+    }
+  }
+
+  async function handleImportGitLab(repo: AvailableGitLabRepository) {
+    setFeedback(null);
+    setImportingRepoId(`gitlab:${repo.providerRepoId}`);
+
+    try {
+      const result = await importGitLabRepositoryAction(
         repo.connectionId,
         repo.providerRepoId
       );
@@ -393,8 +500,8 @@ export function RepositoriesManager({
                 No repositories connected yet
               </p>
               <p className="mt-1 text-xs text-cb-text-secondary">
-                Select up to {maxRepositories} repositories from
-                your GitHub installation below to start indexing and chatting.
+                Select up to {maxRepositories} repositories from GitHub or
+                GitLab below to start indexing and chatting.
               </p>
             </div>
           ) : (
@@ -425,6 +532,10 @@ export function RepositoriesManager({
                             aria-hidden="true"
                           />
                         </a>
+
+                        <Badge variant="outline" className="uppercase text-[10px]">
+                          {repo.provider === "gitlab" ? "GitLab" : "GitHub"}
+                        </Badge>
 
                         {renderIndexStatusBadge(job)}
 
@@ -585,7 +696,7 @@ export function RepositoriesManager({
                 />
                 <Input
                   type="search"
-                  placeholder="Filter repositories by owner or name..."
+                  placeholder="Filter GitHub repositories by owner or name..."
                   value={searchQuery}
                   onChange={(event) => setSearchQuery(event.target.value)}
                   className="pl-9"
@@ -593,18 +704,8 @@ export function RepositoriesManager({
                 />
               </div>
 
-              {isAtQuotaLimit && (
-                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-300">
-                  You have reached the maximum of{" "}
-                  {maxRepositories} active repositories.
-                  Disconnect an existing repository above before importing a new
-                  one.
-                </div>
-              )}
-
               {isLoadingAvailable ? (
                 <div className="space-y-2.5">
-                  <Skeleton className="h-14 w-full" />
                   <Skeleton className="h-14 w-full" />
                   <Skeleton className="h-14 w-full" />
                 </div>
@@ -614,48 +715,23 @@ export function RepositoriesManager({
                   className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400"
                 >
                   <p>{fetchError}</p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => void loadAvailableRepositories()}
-                    >
-                      Try Again
-                    </Button>
-                    <Link
-                      href="/settings"
-                      className="inline-flex h-8 items-center justify-center rounded-md border border-cb-border px-3 text-xs font-medium text-cb-text-secondary hover:bg-cb-elevated hover:text-cb-text-primary"
-                    >
-                      Check GitHub Settings
-                    </Link>
-                  </div>
                 </div>
               ) : filteredAvailableRepos.length === 0 ? (
                 <div className="rounded-lg border border-dashed border-cb-border bg-cb-surface/50 p-6 text-center">
                   <p className="text-sm font-medium text-cb-text-primary">
                     {availableRepos.length === 0
                       ? "No repositories granted to this GitHub App installation"
-                      : "No matching repositories found"}
-                  </p>
-                  <p className="mt-1 text-xs text-cb-text-secondary">
-                    {availableRepos.length === 0 ? (
-                      <>
-                        Grant repository access to the GitHub App on GitHub,
-                        then click Refresh.
-                      </>
-                    ) : (
-                      <>Try clearing your search filter.</>
-                    )}
+                      : "No matching GitHub repositories found"}
                   </p>
                 </div>
               ) : (
                 <ul className="divide-y divide-cb-border rounded-lg border border-cb-border bg-cb-surface/50">
                   {filteredAvailableRepos.map((repo) => {
-                    const isConnected = connectedProviderRepoIds.has(
+                    const isConnected = connectedGitHubRepoIds.has(
                       repo.providerRepoId
                     );
-                    const isImporting = importingRepoId === repo.providerRepoId;
+                    const isImporting =
+                      importingRepoId === `github:${repo.providerRepoId}`;
 
                     return (
                       <li
@@ -677,10 +753,6 @@ export function RepositoriesManager({
                               )}
                               {repo.visibility}
                             </Badge>
-
-                            {repo.providerArchived && (
-                              <Badge variant="warning">Archived</Badge>
-                            )}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-3 text-xs text-cb-text-secondary">
@@ -708,10 +780,186 @@ export function RepositoriesManager({
                             size="sm"
                             disabled={
                               isAtQuotaLimit ||
-                              isImporting ||
+                              importingRepoId !== null ||
                               disconnectingRepoId !== null
                             }
-                            onClick={() => void handleImport(repo)}
+                            onClick={() => void handleImportGitHub(repo)}
+                            className="shrink-0"
+                          >
+                            <Plus
+                              className="mr-1.5 h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                            {isImporting ? "Importing..." : "Import"}
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* Import from GitLab.com */}
+      <Card>
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="space-y-1">
+            <CardTitle>Import from GitLab.com</CardTitle>
+            <CardDescription>
+              Browse projects authorized through your GitLab.com OAuth PKCE
+              connection.
+            </CardDescription>
+          </div>
+
+          {hasActiveGitLabConnection && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isLoadingGitLab}
+              onClick={() => void loadAvailableGitLabRepositories()}
+            >
+              <RefreshCw
+                className={`mr-1.5 h-3.5 w-3.5 ${
+                  isLoadingGitLab ? "animate-spin" : ""
+                }`}
+                aria-hidden="true"
+              />
+              Refresh
+            </Button>
+          )}
+        </CardHeader>
+
+        <CardContent className="space-y-4">
+          {!hasActiveGitLabConnection ? (
+            <div className="rounded-lg border border-dashed border-cb-border bg-cb-surface/50 p-6 text-center">
+              <FolderGit2
+                className="mx-auto h-8 w-8 text-cb-text-secondary"
+                aria-hidden="true"
+              />
+              <p className="mt-2 text-sm font-medium text-cb-text-primary">
+                GitLab.com is not connected yet
+              </p>
+              <p className="mt-1 text-xs text-cb-text-secondary">
+                Connect your GitLab.com account with read-only OAuth 2.0 PKCE
+                access to import public or private GitLab projects.
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
+                <a
+                  href="/api/gitlab/connect"
+                  className="inline-flex h-9 items-center justify-center gap-2 rounded-md bg-cb-primary px-4 text-sm font-medium text-white transition-colors hover:bg-cb-primary-hover"
+                >
+                  <GitBranch className="h-4 w-4" aria-hidden="true" />
+                  Connect GitLab.com
+                </a>
+                <Link
+                  href="/settings"
+                  className="inline-flex h-9 items-center justify-center rounded-md border border-cb-border px-4 text-sm font-medium text-cb-text-secondary transition-colors hover:bg-cb-elevated hover:text-cb-text-primary"
+                >
+                  Manage in Settings
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="relative">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cb-text-secondary"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="search"
+                  placeholder="Filter GitLab projects by namespace or name..."
+                  value={gitlabSearchQuery}
+                  onChange={(event) => setGitlabSearchQuery(event.target.value)}
+                  className="pl-9"
+                  aria-label="Filter GitLab projects"
+                />
+              </div>
+
+              {isLoadingGitLab ? (
+                <div className="space-y-2.5">
+                  <Skeleton className="h-14 w-full" />
+                  <Skeleton className="h-14 w-full" />
+                </div>
+              ) : gitlabFetchError ? (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-400"
+                >
+                  <p>{gitlabFetchError}</p>
+                </div>
+              ) : filteredGitLabRepos.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-cb-border bg-cb-surface/50 p-6 text-center">
+                  <p className="text-sm font-medium text-cb-text-primary">
+                    {availableGitLabRepos.length === 0
+                      ? "No GitLab projects found for your connected account"
+                      : "No matching GitLab projects found"}
+                  </p>
+                </div>
+              ) : (
+                <ul className="divide-y divide-cb-border rounded-lg border border-cb-border bg-cb-surface/50">
+                  {filteredGitLabRepos.map((repo) => {
+                    const isConnected = connectedGitLabRepoIds.has(
+                      repo.providerRepoId
+                    );
+                    const isImporting =
+                      importingRepoId === `gitlab:${repo.providerRepoId}`;
+
+                    return (
+                      <li
+                        key={repo.providerRepoId}
+                        className="flex flex-col justify-between gap-3 p-4 sm:flex-row sm:items-center"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate font-mono text-sm font-medium text-cb-text-primary">
+                              {repo.fullName}
+                            </span>
+
+                            <Badge variant="default" className="capitalize">
+                              {repo.visibility === "private" && (
+                                <Lock
+                                  className="mr-1 h-3 w-3"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              {repo.visibility}
+                            </Badge>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-3 text-xs text-cb-text-secondary">
+                            <span>@{repo.accountLogin}</span>
+                            {repo.defaultBranch && (
+                              <span className="inline-flex items-center gap-1">
+                                <GitBranch
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
+                                {repo.defaultBranch}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        {isConnected ? (
+                          <Badge variant="success" className="w-fit shrink-0">
+                            Connected
+                          </Badge>
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            disabled={
+                              isAtQuotaLimit ||
+                              importingRepoId !== null ||
+                              disconnectingRepoId !== null
+                            }
+                            onClick={() => void handleImportGitLab(repo)}
                             className="shrink-0"
                           >
                             <Plus
