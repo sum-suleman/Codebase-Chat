@@ -10,6 +10,7 @@ import {
   FolderGit2,
   MessageSquare,
   History,
+  Search,
   Settings,
   LogOut,
 } from "lucide-react";
@@ -44,6 +45,13 @@ export const navItems = [
     name: "AI Chat",
     href: "/chat",
     icon: MessageSquare,
+    showOnMobile: false,
+  },
+  {
+    name: "Code Search",
+    mobileName: "Search",
+    href: "/search",
+    icon: Search,
     showOnMobile: false,
   },
   {
@@ -113,7 +121,7 @@ export function Sidebar({
               key={item.name}
               href={item.href}
               onClick={(event) => {
-                const enabledRoutes = ["/", "/repositories", "/chat", "/conversations", "/settings"];
+                const enabledRoutes = ["/", "/repositories", "/chat", "/search", "/conversations", "/settings"];
 
                 if (!enabledRoutes.includes(item.href)) {
                   event.preventDefault();

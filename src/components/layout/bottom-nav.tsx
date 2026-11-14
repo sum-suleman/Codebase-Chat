@@ -24,7 +24,7 @@ export function BottomNav() {
           <Link
             key={item.name}
             href={item.href}
-            onClick={(e) => !["/", "/repositories", "/chat", "/conversations", "/settings"].includes(item.href) && e.preventDefault()} // Placeholder for unbuilt pages
+            onClick={(e) => !["/", "/repositories", "/chat", "/search", "/conversations", "/settings"].includes(item.href) && e.preventDefault()} // Placeholder for unbuilt pages
             className={cn(
               "flex h-16 w-16 flex-col items-center justify-center gap-1 transition-colors",
               isActive 

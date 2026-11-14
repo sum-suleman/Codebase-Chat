@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { FolderGit2, MessageSquare, Activity, Terminal } from "lucide-react";
+import { FolderGit2, MessageSquare, Activity, Terminal, Search } from "lucide-react";
 
 import { ActivityItem, type ActivityType } from "@/components/dashboard/activity-item";
 import { ConversationItem } from "@/components/dashboard/conversation-item";
@@ -213,12 +213,20 @@ export default async function DashboardPage() {
             <FolderGit2 className="mr-2 h-4 w-4" /> Connect Repository
           </Link>
           {indexedCount > 0 ? (
-            <Link
-              href="/chat"
-              className="inline-flex h-10 items-center justify-center rounded-md bg-cb-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-cb-primary-hover"
-            >
-              <MessageSquare className="mr-2 h-4 w-4" /> Ask AI
-            </Link>
+            <>
+              <Link
+                href="/search"
+                className="inline-flex h-10 items-center justify-center rounded-md border border-cb-border bg-cb-bg px-4 py-2 text-sm font-medium text-cb-text-primary transition-colors hover:bg-cb-elevated"
+              >
+                <Search className="mr-2 h-4 w-4" /> Code Search
+              </Link>
+              <Link
+                href="/chat"
+                className="inline-flex h-10 items-center justify-center rounded-md bg-cb-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-cb-primary-hover"
+              >
+                <MessageSquare className="mr-2 h-4 w-4" /> Ask AI
+              </Link>
+            </>
           ) : (
             <span
               aria-disabled="true"
@@ -294,6 +302,7 @@ export default async function DashboardPage() {
                   status={getCardStatus(job)}
                   statusMessage={getCardStatusMessage(job)}
                   lastUpdated={formatDateLabel(lastUpdatedIso)}
+                  repositoryHref={`/repositories/${encodeURIComponent(repo.id)}`}
                 />
               );
             })}
