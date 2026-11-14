@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 
 import { MarkdownMessage } from "@/components/chat/markdown-message";
+import { HighlightedCode } from "@/components/code/highlighted-code";
+import { inferLanguageFromPath } from "@/lib/syntax/highlight";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -43,6 +45,7 @@ interface ChatWorkspaceProps {
   initialConversationId: string | null;
   initialMessages: ChatMessageRecord[];
   initialRepositoryId: string | null;
+  initialPrompt?: string;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -62,7 +65,13 @@ function getExternalSourceLabel(url: string): string {
   return "Source";
 }
 
-function CitationCard({ citation }: { citation: CodeCitation }) {
+function CitationCard({
+  citation,
+  repositoryId,
+}: {
+  citation: CodeCitation;
+  repositoryId: string;
+}) {
   const [expanded, setExpanded] = React.useState(false);
 
   return (
@@ -92,6 +101,14 @@ function CitationCard({ citation }: { citation: CodeCitation }) {
           <Badge variant="default" className="text-[10px]">
             {Math.round(citation.similarity * 100)}% match
           </Badge>
+          {repositoryId && (
+            <Link
+              href={`/repositories/${encodeURIComponent(repositoryId)}?file=${encodeURIComponent(citation.filePath)}&line=${citation.startLine}`}
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-cb-text-secondary hover:text-cb-primary hover:underline"
+            >
+              View file
+            </Link>
+          )}
           {citation.githubUrl && (
             <a
               href={citation.githubUrl}
@@ -108,7 +125,10 @@ function CitationCard({ citation }: { citation: CodeCitation }) {
 
       {expanded && citation.snippet && (
         <pre className="mt-2 max-h-56 overflow-x-auto rounded border border-cb-border bg-cb-sidebar p-2.5 font-mono text-[11px] leading-relaxed text-cb-text-primary">
-          <code>{citation.snippet}</code>
+          <HighlightedCode
+            code={citation.snippet}
+            language={inferLanguageFromPath(citation.filePath)}
+          />
         </pre>
       )}
     </div>
@@ -121,6 +141,7 @@ export function ChatWorkspace({
   initialConversationId,
   initialMessages,
   initialRepositoryId,
+  initialPrompt = "",
 }: ChatWorkspaceProps) {
   const indexedRepositories = React.useMemo(
     () => repositories.filter((repo) => repo.isIndexed),
@@ -146,7 +167,7 @@ export function ChatWorkspace({
     React.useState<string>(defaultRepoId);
   const [messages, setMessages] =
     React.useState<ChatMessageRecord[]>(initialMessages);
-  const [inputValue, setInputValue] = React.useState("");
+  const [inputValue, setInputValue] = React.useState(initialPrompt);
   const [isStreaming, setIsStreaming] = React.useState(false);
   const [isLoadingThread, setIsLoadingThread] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
@@ -653,7 +674,7 @@ export function ChatWorkspace({
                           {message.citations.map((citation) => (
                             <CitationCard
                               key={citation.chunkId}
-                              citation={citation}
+                              citation={citation} repositoryId={selectedRepositoryId}
                             />
                           ))}
                         </div>

@@ -16,6 +16,7 @@ interface ChatPageProps {
   searchParams: Promise<{
     conversation?: string;
     repo?: string;
+    prompt?: string;
   }>;
 }
 
@@ -71,6 +72,11 @@ export default async function ChatPage({ searchParams }: ChatPageProps) {
     activeConversation?.repositoryId ??
     (typeof resolvedParams.repo === "string" ? resolvedParams.repo.trim() : null);
 
+  const initialPrompt =
+    !activeConversation && typeof resolvedParams.prompt === "string"
+      ? resolvedParams.prompt.trim().slice(0, 2000)
+      : "";
+
   return (
     <div className="space-y-6 animate-in fade-in duration-300">
       <div>
@@ -89,6 +95,7 @@ export default async function ChatPage({ searchParams }: ChatPageProps) {
         initialConversationId={activeConversation?.id ?? null}
         initialMessages={activeConversation?.messages ?? []}
         initialRepositoryId={initialRepositoryId}
+        initialPrompt={initialPrompt}
       />
     </div>
   );

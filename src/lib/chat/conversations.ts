@@ -308,3 +308,37 @@ export async function deleteConversation(
     throw new Error("Failed to delete conversation.");
   }
 }
+
+export async function renameConversation(
+  userClient: SupabaseClient,
+  conversationId: string,
+  title: string
+): Promise<{ id: string; title: string; updatedAt: string }> {
+  if (!UUID_PATTERN.test(conversationId)) {
+    throw new Error("Invalid conversation identifier.");
+  }
+
+  const normalized = title.replace(/\s+/g, " ").trim();
+  if (!normalized) {
+    throw new Error("Conversation title cannot be empty.");
+  }
+
+  const boundedTitle = normalized.slice(0, 200);
+
+  const { data, error } = await userClient
+    .from("conversations")
+    .update({ title: boundedTitle })
+    .eq("id", conversationId)
+    .select("id, title, updated_at")
+    .single();
+
+  if (error || !data || typeof data.id !== "string") {
+    throw new Error("Failed to rename conversation.");
+  }
+
+  return {
+    id: data.id,
+    title: String(data.title),
+    updatedAt: String(data.updated_at),
+  };
+}
