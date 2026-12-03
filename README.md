@@ -1,5 +1,9 @@
 # Codebase Chat
 
+[![CI](https://gitlab.com/sum-suleman/codebase-chat/badges/main/pipeline.svg)](https://gitlab.com/sum-suleman/codebase-chat/-/pipelines)
+
+Live demo: https://codebase-chat-seven.vercel.app
+
 **Codebase Chat** is a privacy-first, multi-provider AI code intelligence and repository exploration platform built with **Next.js 16 (App Router)**, **React 19**, **TypeScript**, **Tailwind CSS 4**, and **Supabase (`pgvector`)**. Connect GitHub and GitLab.com repositories, index source trees into 1536-dimension vector embeddings, browse syntax-highlighted files, run cross-repository semantic search, and ask grounded questions with exact file and line citations.
 
 ---
@@ -99,6 +103,7 @@ For deeper design specifications, see [`ARCHITECTURE.md`](./ARCHITECTURE.md) and
    - `20261111150940_create_repository_management.sql`
    - `20261113213000_create_repository_indexing.sql`
    - `20261114003000_create_chat_conversations.sql`
+   - `20261204090000_add_api_rate_limits.sql`
 
 4. **Start the development server:**
    ```bash
@@ -137,6 +142,9 @@ For deeper design specifications, see [`ARCHITECTURE.md`](./ARCHITECTURE.md) and
 | `OPENAI_CHAT_MODEL` | Optional | OpenAI chat model (default: `gpt-4o-mini`) |
 | `DEEPSEEK_API_KEY` | Conditional | DeepSeek API key (required when `CHAT_PROVIDER=deepseek`) |
 | `CHAT_BASE_URL` | Optional | Custom chat completion endpoint override |
+| `CHAT_RATE_LIMIT_PER_HOUR` | Optional | Per-user chat requests per hour (default 30) |
+| `SEARCH_RATE_LIMIT_PER_HOUR` | Optional | Per-user semantic search requests per hour (default 120) |
+| `INDEX_RATE_LIMIT_PER_HOUR` | Optional | Per-user repository indexing requests per hour (default 10) |
 
 ---
 
@@ -148,15 +156,19 @@ For deeper design specifications, see [`ARCHITECTURE.md`](./ARCHITECTURE.md) and
 | `npm run build` | Create an optimized production build and run TypeScript checks |
 | `npm run start` | Serve the production build |
 | `npm run lint` | Run ESLint across the codebase |
-| `npm test` | Execute all 117 unit tests across 28 suites via Node's native test runner |
+| `npm test` | Run 21 test files via Node's native test runner (21 passing in the current verification run) |
 
 ---
+
+See [SECURITY.md](./SECURITY.md) for vulnerability reporting and current safeguards.
 
 ## Production Deployment Checklist
 
 1. **Runtime & Build:** Deploy on a Node 24 host (Vercel, Docker, Railway, or Render) using `npm run build` and `npm run start`.
 2. **Environment Secrets:** Configure all required variables from `.env.example` in your hosting platform and set `SITE_URL` to your production HTTPS origin.
 3. **OAuth & Webhook Callback URLs:**
-   - **Supabase Auth Redirect URLs:** `${SITE_URL}/auth/callback` and `${SITE_URL}/reset-password` - **GitHub App Callback URL:** `${SITE_URL}/api/github/callback`
-   - **GitHub App Webhook URL:** `${SITE_URL}/api/github/webhooks` - **GitLab OAuth Redirect URI:** `${SITE_URL}/api/gitlab/callback`
-4. **Database Verification:** Confirm all 5 SQL migrations are applied, `pgvector` is enabled, RLS policies are active on user-owned tables, and `match_repository_chunks` returns ranked matches.
+   - **Supabase Auth Redirect URLs:** `${SITE_URL}/auth/callback` and `${SITE_URL}/reset-password`
+   - **GitHub App Callback URL:** `${SITE_URL}/api/github/callback`
+   - **GitHub App Webhook URL:** `${SITE_URL}/api/github/webhooks`
+   - **GitLab OAuth Redirect URI:** `${SITE_URL}/api/gitlab/callback`
+4. **Database Verification:** Confirm all 6 SQL migrations are applied, `pgvector` is enabled, RLS is active on user-owned tables and `api_rate_limits` has no direct table policies, and `match_repository_chunks` returns ranked matches.
