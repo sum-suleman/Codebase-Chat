@@ -45,10 +45,8 @@ export async function GET(_request: Request, context: RouteContext) {
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unable to load conversation.";
+    console.error("API request failed:", error);
+    const message = "Something went wrong. Please try again.";
     return NextResponse.json(
       { error: message },
       { status: 500, headers: { "Cache-Control": "no-store" } }
@@ -99,10 +97,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unable to rename conversation.";
+    console.error("API request failed:", error);
+    const message = "Something went wrong. Please try again.";
     return NextResponse.json(
       { error: message },
       { status: 400, headers: { "Cache-Control": "no-store" } }
@@ -131,10 +127,8 @@ export async function DELETE(_request: Request, context: RouteContext) {
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unable to delete conversation.";
+    console.error("API request failed:", error);
+    const message = "Something went wrong. Please try again.";
     return NextResponse.json(
       { error: message },
       { status: 400, headers: { "Cache-Control": "no-store" } }

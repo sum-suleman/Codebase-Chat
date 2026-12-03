@@ -54,10 +54,8 @@ export async function GET() {
       hasActiveConnection: true,
     });
   } catch (error) {
-    const message =
-      error instanceof Error && error.message
-        ? error.message
-        : "Unable to load GitLab repositories.";
+    console.error("API request failed:", error);
+    const message = "Something went wrong. Please try again.";
     return NextResponse.json({ error: message }, { status: 502 });
   }
 }

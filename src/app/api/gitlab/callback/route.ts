@@ -80,10 +80,8 @@ export async function GET(request: Request) {
     response.cookies.delete(GITLAB_STATE_COOKIE_NAME);
     return response;
   } catch (error) {
-    const message =
-      error instanceof Error && error.message
-        ? error.message
-        : "Unable to complete GitLab account connection.";
+    console.error("API request failed:", error);
+    const message = "Something went wrong. Please try again.";
     return redirectWithError(message);
   }
 }

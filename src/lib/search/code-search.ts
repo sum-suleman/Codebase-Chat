@@ -1,3 +1,4 @@
+import { PublicError } from "@/lib/public-error";
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -138,12 +139,12 @@ export async function searchCodebaseSemantically(
 ): Promise<GlobalCodeSearchResult> {
   const query = params.query.trim();
   if (!query) {
-    throw new Error("Search query cannot be empty.");
+    throw new PublicError("Search query cannot be empty.", 400);
   }
 
   const targetRepositoryId = params.repositoryId?.trim() || null;
   if (targetRepositoryId && !UUID_PATTERN.test(targetRepositoryId)) {
-    throw new Error("Invalid repository identifier.");
+    throw new PublicError("Invalid repository identifier.", 400);
   }
 
   let repoQuery = params.userClient
@@ -178,7 +179,7 @@ export async function searchCodebaseSemantically(
 
   if (repositories.length === 0) {
     if (targetRepositoryId) {
-      throw new Error("Selected repository was not found or is disconnected.");
+      throw new PublicError("Selected repository was not found or is disconnected.", 404);
     }
     return {
       query,

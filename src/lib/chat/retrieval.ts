@@ -1,3 +1,4 @@
+import { PublicError } from "@/lib/public-error";
 import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -149,12 +150,12 @@ export async function retrieveCodebaseContext(
 ): Promise<RetrieveCodebaseContextResult> {
   const repositoryId = params.repositoryId.trim();
   if (!UUID_PATTERN.test(repositoryId)) {
-    throw new Error("Invalid repository identifier.");
+    throw new PublicError("Invalid repository identifier.", 400);
   }
 
   const question = params.question.trim();
   if (!question) {
-    throw new Error("Question cannot be empty.");
+    throw new PublicError("Question cannot be empty.", 400);
   }
 
   const { data: repoRow, error: repoError } = await params.userClient
@@ -165,7 +166,7 @@ export async function retrieveCodebaseContext(
     .single();
 
   if (repoError || !repoRow || typeof repoRow.full_name !== "string") {
-    throw new Error("Repository not found or disconnected.");
+    throw new PublicError("Repository not found or disconnected.", 404);
   }
 
   const { count: chunkCount, error: countError } = await params.userClient
@@ -178,8 +179,9 @@ export async function retrieveCodebaseContext(
   }
 
   if (!chunkCount || chunkCount <= 0) {
-    throw new Error(
-      "This repository has not been indexed yet. Run indexing from Repositories first."
+    throw new PublicError(
+      "This repository has not been indexed yet. Run indexing from Repositories first.",
+      409
     );
   }
 

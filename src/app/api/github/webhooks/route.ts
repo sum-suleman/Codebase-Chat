@@ -4,6 +4,7 @@ import {
   processGitHubWebhookEvent,
   verifyGitHubWebhookSignature,
 } from "@/lib/providers/github/webhooks";
+import { publicErrorResponse } from "@/lib/public-error";
 
 export const dynamic = "force-dynamic";
 
@@ -55,12 +56,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       ...(result.action ? { action: result.action } : {}),
     });
   } catch (error) {
-    const message =
-      error instanceof Error &&
-      error.message.startsWith("Invalid ")
-        ? error.message
-        : "Unable to process GitHub webhook event.";
-    const status = message.startsWith("Invalid ") ? 400 : 500;
-    return jsonNoStore({ error: message }, status);
+    const mapped = publicErrorResponse(error, 500);
+    return jsonNoStore({ error: mapped.error }, mapped.status);
   }
 }

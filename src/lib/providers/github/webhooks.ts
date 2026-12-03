@@ -1,3 +1,4 @@
+import { PublicError } from "@/lib/public-error";
 import "server-only";
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -128,7 +129,7 @@ async function handleInstallationEvent(
     : null;
 
   if (!installationId) {
-    throw new Error("Invalid installation payload in GitHub webhook.");
+    throw new PublicError("Invalid installation payload in GitHub webhook.");
   }
 
   if (action === "deleted") {
@@ -202,7 +203,7 @@ async function handleInstallationRepositoriesEvent(
     : null;
 
   if (!installationId) {
-    throw new Error(
+    throw new PublicError(
       "Invalid installation_repositories payload in GitHub webhook."
     );
   }
@@ -266,7 +267,7 @@ async function handleRepositoryEvent(
     : null;
 
   if (!repository || !providerRepoId) {
-    throw new Error("Invalid repository payload in GitHub webhook.");
+    throw new PublicError("Invalid repository payload in GitHub webhook.");
   }
 
   if (action === "deleted") {
@@ -318,7 +319,7 @@ async function handleRepositoryEvent(
         : null;
 
     if (!fullName || !htmlUrl) {
-      throw new Error("Invalid renamed repository metadata in GitHub webhook.");
+      throw new PublicError("Invalid renamed repository metadata in GitHub webhook.");
     }
 
     const { error } = await adminClient
@@ -432,7 +433,7 @@ export async function processGitHubWebhookEvent(
   const { event, payload } = params;
 
   if (!isRecord(payload)) {
-    throw new Error("Invalid GitHub webhook JSON payload.");
+    throw new PublicError("Invalid GitHub webhook JSON payload.");
   }
 
   switch (event) {
