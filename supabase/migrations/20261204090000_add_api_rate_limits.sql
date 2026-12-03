@@ -8,6 +8,9 @@ create table if not exists public.api_rate_limits (
 
 alter table public.api_rate_limits enable row level security;
 
+create index if not exists api_rate_limits_window_start_idx
+  on public.api_rate_limits (window_start);
+
 create or replace function public.consume_rate_limit(
   p_bucket text,
   p_limit integer,
@@ -24,10 +27,15 @@ declare
   v_count integer;
   v_now timestamptz := clock_timestamp();
 begin
-  if v_user_id is null or p_bucket is null or p_bucket = '' or p_limit < 1 or p_window_seconds < 1 then
+  if v_user_id is null or p_bucket is null or p_bucket = '' or char_length(p_bucket) > 64
+     or p_limit < 1 or p_window_seconds < 1 or p_window_seconds > 86400 then
     raise exception 'Invalid rate limit request';
   end if;
   v_start := to_timestamp(floor(extract(epoch from v_now) / p_window_seconds) * p_window_seconds);
+  -- occasional cleanup so old windows don't accumulate forever
+  if random() < 0.01 then
+    delete from public.api_rate_limits where window_start < v_now - interval '2 days';
+  end if;
   insert into public.api_rate_limits(user_id, bucket, window_start, count)
     values (v_user_id, p_bucket, v_start, 1)
   on conflict (user_id, bucket, window_start)
