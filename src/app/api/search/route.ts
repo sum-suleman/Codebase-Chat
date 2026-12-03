@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 
 import { searchCodebaseSemantically } from "@/lib/search/code-search";
 import { createClient } from "@/lib/supabase/server";
+import { configuredLimit, consumeRateLimit } from "@/lib/rate-limit";
+import { publicErrorResponse } from "@/lib/public-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,13 +21,21 @@ export async function POST(request: Request) {
     );
   }
 
+  try {
+    const limit = await consumeRateLimit(supabase, "search", configuredLimit("SEARCH_RATE_LIMIT_PER_HOUR", 120));
+    if (!limit.allowed) return NextResponse.json({ error: "Search request limit reached. Please try again later." }, { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds), "Cache-Control": "no-store" } });
+  } catch (error) {
+    console.error("Search rate limit check failed:", error);
+    return NextResponse.json({ error: "Service temporarily unavailable. Please try again." }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
+
   let body: unknown;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json(
       { error: "Invalid JSON request body." },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
+      { status: 500, headers: { "Cache-Control": "no-store" } }
     );
   }
 
@@ -47,14 +57,14 @@ export async function POST(request: Request) {
   if (!query) {
     return NextResponse.json(
       { error: "Please enter a search query." },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
+      { status: 500, headers: { "Cache-Control": "no-store" } }
     );
   }
 
   if (query.length > 500) {
     return NextResponse.json(
       { error: "Search query must be 500 characters or fewer." },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
+      { status: 500, headers: { "Cache-Control": "no-store" } }
     );
   }
 
@@ -71,13 +81,10 @@ export async function POST(request: Request) {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unable to complete semantic search.";
+    const mapped = publicErrorResponse(error, 500);
     return NextResponse.json(
-      { error: message },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
+      { error: mapped.error },
+      { status: mapped.status, headers: { "Cache-Control": "no-store" } }
     );
   }
 }

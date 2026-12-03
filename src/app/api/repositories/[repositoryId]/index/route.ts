@@ -5,6 +5,7 @@ import {
   scheduleRepositoryIndexJob,
 } from "@/lib/indexing/pipeline";
 import { createClient } from "@/lib/supabase/server";
+import { configuredLimit, consumeRateLimit } from "@/lib/rate-limit";
 
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -80,6 +81,14 @@ export async function POST(_request: Request, context: RouteContext) {
     );
   }
 
+  try {
+    const limit = await consumeRateLimit(supabase, "index", configuredLimit("INDEX_RATE_LIMIT_PER_HOUR", 10));
+    if (!limit.allowed) return NextResponse.json({ error: "Indexing request limit reached. Please try again later." }, { status: 429, headers: { ...NO_STORE_HEADERS, "Retry-After": String(limit.retryAfterSeconds) } });
+  } catch (error) {
+    console.error("Index rate limit check failed:", error);
+    return NextResponse.json({ error: "Service temporarily unavailable. Please try again." }, { status: 503, headers: NO_STORE_HEADERS });
+  }
+
   const { data: repoData, error: repoError } = await supabase
     .from("repositories")
     .select("id")
@@ -108,10 +117,8 @@ export async function POST(_request: Request, context: RouteContext) {
       { status: 202, headers: NO_STORE_HEADERS }
     );
   } catch (error) {
-    const message =
-      error instanceof Error && error.message
-        ? error.message
-        : "Unable to queue repository indexing.";
+    console.error("Unable to queue repository indexing:", error);
+    const message = "Something went wrong. Please try again.";
 
     return NextResponse.json(
       { error: message },

@@ -9,6 +9,9 @@ import {
 import { createGroundedAnswerStream } from "@/lib/chat/llm";
 import { retrieveCodebaseContext } from "@/lib/chat/retrieval";
 import { createClient } from "@/lib/supabase/server";
+import { configuredLimit, consumeRateLimit } from "@/lib/rate-limit";
+import { limitChatHistory } from "@/lib/chat/history";
+import { publicErrorResponse } from "@/lib/public-error";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,6 +38,17 @@ export async function POST(request: Request) {
       { error: "Authentication required." },
       { status: 401, headers: { "Cache-Control": "no-store" } }
     );
+  }
+
+  let rateLimit;
+  try {
+    rateLimit = await consumeRateLimit(supabase, "chat", configuredLimit("CHAT_RATE_LIMIT_PER_HOUR", 30));
+  } catch (error) {
+    console.error("Chat rate limit check failed:", error);
+    return NextResponse.json({ error: "Service temporarily unavailable. Please try again." }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  }
+  if (!rateLimit.allowed) {
+    return NextResponse.json({ error: "Chat request limit reached. Please try again later." }, { status: 429, headers: { "Retry-After": String(rateLimit.retryAfterSeconds), "Cache-Control": "no-store" } });
   }
 
   let body: ChatRequestBody;
@@ -105,13 +119,10 @@ export async function POST(request: Request) {
       matchCount: 8,
     });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unable to search repository context.";
+    const mapped = publicErrorResponse(error, 500);
     return NextResponse.json(
-      { error: message },
-      { status: 400, headers: { "Cache-Control": "no-store" } }
+      { error: mapped.error },
+      { status: mapped.status, headers: { "Cache-Control": "no-store" } }
     );
   }
 
@@ -120,15 +131,13 @@ export async function POST(request: Request) {
     answerStream = await createGroundedAnswerStream({
       repositoryFullName: retrieval.repository.fullName,
       question,
-      history,
+      history: limitChatHistory(history),
       chunks: retrieval.chunks,
       signal: request.signal,
     });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unable to start AI response stream.";
+    console.error("Starting AI response failed:", error);
+    const message = "Something went wrong. Please try again.";
     return NextResponse.json(
       { error: message },
       { status: 502, headers: { "Cache-Control": "no-store" } }
@@ -152,10 +161,8 @@ export async function POST(request: Request) {
       content: question,
     });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Unable to persist chat message.";
+    console.error("Persisting chat message failed:", error);
+    const message = "Something went wrong. Please try again.";
     return NextResponse.json(
       { error: message },
       { status: 500, headers: { "Cache-Control": "no-store" } }
@@ -167,61 +174,62 @@ export async function POST(request: Request) {
 
   const sseStream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      controller.enqueue(
-        encodeSseEvent("meta", {
-          conversationId: activeConversationId,
-          repositoryId,
-          repositoryFullName: retrieval.repository.fullName,
-          citations,
-        })
-      );
+      let disconnected = request.signal.aborted;
+      const enqueue = (data: Uint8Array) => {
+        if (disconnected || request.signal.aborted) return;
+        try { controller.enqueue(data); } catch { disconnected = true; }
+      };
+      enqueue(encodeSseEvent("meta", {
+        conversationId: activeConversationId,
+        repositoryId,
+        repositoryFullName: retrieval.repository.fullName,
+        citations,
+      }));
 
       const reader = answerStream.getReader();
       let fullAnswer = "";
-
+      const onAbort = () => {
+        disconnected = true;
+        void reader.cancel().catch(() => undefined);
+      };
+      request.signal.addEventListener("abort", onAbort, { once: true });
       try {
         while (true) {
           const { done, value } = await reader.read();
-          if (done) {
-            break;
-          }
+          if (done) break;
           fullAnswer += value;
-          controller.enqueue(encodeSseEvent("token", { text: value }));
+          enqueue(encodeSseEvent("token", { text: value }));
         }
-
+      } catch (error) {
+        if (!disconnected) {
+          console.error("Chat stream failed:", error);
+          enqueue(encodeSseEvent("error", { error: "Something went wrong. Please try again." }));
+        }
+      } finally {
         const trimmedAnswer = fullAnswer.trim();
-        if (trimmedAnswer.length > 0) {
-          const savedAssistant = await appendConversationMessage(supabase, {
-            ownerId: user.id,
-            conversationId: activeConversationId,
-            role: "assistant",
-            content: trimmedAnswer,
-            citations,
-          });
-
-          controller.enqueue(
-            encodeSseEvent("done", {
+        if (trimmedAnswer) {
+          try {
+            const savedAssistant = await appendConversationMessage(supabase, {
+              ownerId: user.id,
+              conversationId: activeConversationId,
+              role: "assistant",
+              content: trimmedAnswer,
+              citations,
+            });
+            enqueue(encodeSseEvent("done", {
               conversationId: activeConversationId,
               messageId: savedAssistant.id,
               citations,
-            })
-          );
-        } else {
-          controller.enqueue(
-            encodeSseEvent("error", {
-              error: "The AI model returned an empty response.",
-            })
-          );
+            }));
+          } catch (error) {
+            console.error("Unable to save assistant answer:", error);
+          }
+        } else if (!disconnected) {
+          enqueue(encodeSseEvent("error", { error: "The AI model returned an empty response." }));
         }
-      } catch (error) {
-        const message =
-          error instanceof Error
-            ? error.message
-            : "Streaming interrupted unexpectedly.";
-        controller.enqueue(encodeSseEvent("error", { error: message }));
-      } finally {
+        request.signal.removeEventListener("abort", onAbort);
         reader.releaseLock();
-        controller.close();
+        if (!disconnected) { try { controller.close(); } catch { /* Client disconnected. */ } }
       }
     },
   });
